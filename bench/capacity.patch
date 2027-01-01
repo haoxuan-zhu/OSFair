@@ -1,0 +1,39 @@
+--- a/policy.bpf.c
++++ b/policy.bpf.c
+@@ -432,12 +432,11 @@
+     struct offer choices[MAX_JOB];
+-    unsigned eligible, preferred, team, serial, retain;
++    unsigned eligible, preferred, team, protected_jobs, retain;
+ };
+-
++
+-/* A fully entitled single worker cannot later run on two CPUs to catch up.
+- * Protect the incumbent and the runnable owner of its first preferred CPU.
+- * Then keep a complete team together, but only while it passes can_borrow(). */
+-static __always_inline bool serial_job(const struct model *m, unsigned job)
++/* A job which already receives its entire runnable width has no
++ * additional parallelism available to recover service lost now. */
++static __always_inline bool at_capacity(const struct model *m, unsigned job)
+ {
+     const struct demand *d = &m->d[job % MAX_JOB];
+-    return d->width == 1 && d->units == m->per_cpu;
++    return d->width && d->units == d->width * m->per_cpu;
+ }
+@@ -447,7 +446,9 @@
+ {
+-    if (cpu < NJOB && NCPU >= NJOB && serial_job(m, cpu))
+-        v->serial |= 1U << (cpu % MAX_JOB);
++    unsigned home = cpu % NJOB, row = cpu / NJOB;
++    unsigned width = m->d[home % MAX_JOB].width;
++    if (row < NCPU / NJOB && row < width && at_capacity(m, home))
++        v->protected_jobs |= 1U << (home % MAX_JOB);
+     if (prev < 0) return;
+     unsigned self = 1U << (prev % MAX_JOB);
+-    if (serial_job(m, prev)) v->serial |= self;
++    if (at_capacity(m, prev)) v->protected_jobs |= self;
+     if (complete) v->retain = self;
+@@ -503,3 +504,3 @@
+     if (!votes) return -1;
+-    unsigned options = votes->serial & votes->eligible;
++    unsigned options = votes->protected_jobs & votes->eligible;
+     if (!options) options = votes->retain & votes->team & votes->eligible;

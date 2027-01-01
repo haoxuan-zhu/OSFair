@@ -64,7 +64,54 @@ def compare(samples, work, variant, reference, field='batch_ms'):
           f'{median(changes):+.2f}% paired, lower in {sum(x < 0 for x in changes)}/{len(a)}')
 
 
+def credit_experiments():
+    """Check the new batch summaries separately from the first release."""
+    groups = defaultdict(list)
+    seen = set()
+    for r in read('credit'):
+        key = (r['series'], r['case'], r['mode'], r['round'])
+        assert key not in seen
+        seen.add(key)
+        cores = int(r['case'].split(':')[0])
+        assert isclose(float(r['batch']), max(float(r['first']), float(r['other'])))
+        assert isclose(float(r['util']), 100 * float(r['cpu_ms']) / (cores * float(r['batch'])))
+        if r['series'] == 'fundevent':
+            assert isclose(float(r['loss']), float(r['a_start']) - float(r['a_end']), abs_tol=1e-8)
+            assert 0 < float(r['phase_ms']) <= float(r['batch'])
+            assert all(0 <= float(r[k]) <= 100 for k in ('missing_pct', 'none_pct'))
+        groups[r['series']].append(dict(r, policy=r['mode'], work=r['case']))
+    assert {s: len(rows) for s, rows in groups.items()} == {
+        'cashtrace': 72, 'fundcheck': 96, 'fundevent': 48, 'fundrepeat': 125,
+        'fundwide': 64, 'fundtail': 64, 'fundstress': 40,
+    }
+    print('Credit experiment: 389 timed runs and 120 diagnostic runs.')
+    for suite, rows in groups.items():
+        if suite == 'cashtrace':
+            continue
+        print(suite)
+        for work in sorted({r['work'] for r in rows}):
+            if suite == 'fundevent':
+                for f in ('missing_pct', 'none_pct', 'a_end'):
+                    summary = {p: round(median(float(r[f]) for r in rows
+                                               if r['work'] == work and r['mode'] == p), 3)
+                               for p in ('full', 'capacity', 'floor', 'combo')}
+                    print(work, f, summary)
+            elif suite in ('fundwide', 'fundtail'):
+                for f in ('eps', 'p99', 'skew_pp'):
+                    compare(rows, work, 'combo', 'full', f)
+            else:
+                for ref in sorted({r['mode'] for r in rows} - {'combo'}):
+                    compare(rows, work, 'combo', ref, 'batch')
+                if work.split(':')[1] != '0':
+                    compare(rows, work, 'combo', 'full', 'p99')
+        if suite == 'fundcheck':
+            compare(rows, '8:2:4:4:4', 'floor', 'full', 'p99')
+            compare(rows, '8:2:4:4:4', 'capacity', 'full', 'p99')
+
+
 def main():
+    credit_experiments()
+    print("\nPrevious release (e6f9bbd)")
     verify_runs()
     records = defaultdict(list)
     for row in read('runs'):

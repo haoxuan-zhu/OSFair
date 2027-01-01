@@ -1,0 +1,31 @@
+--- a/policy.bpf.c
++++ b/policy.bpf.c
+@@ -461,7 +461,20 @@
+     struct placement place = intervals(&b->fair, cpu, NJOB, NCPU);
+-    s64 pending = 0;
++    /* All demands above the max-min water level have equal shares.
++     * Remove only their common positive lead from the lending test. */
++    s64 pending = 0, smallest = 0;
++    unsigned count = 0, sample = 0;
+     for (unsigned i = 0; i < MAX_JOB && i < NJOB; i++) {
+         struct lab_group *q = &b->jobs[i];
+-        pending += (s64)(observed(q, now) - q->mark);
+-    }
++        struct demand *d = &b->fair.d[i];
++        s64 used = observed(q, now) - q->mark;
++        pending += used;
++        if (d->window) {
++            s64 raw = d->excess + used;
++            if (!count || raw < smallest) smallest = raw;
++            sample = i;
++            count++;
++        }
++    }
++    s64 common = count > 1 ? smallest - entitlement(&b->fair, sample, pending) : 0;
++    if (common < 0) common = 0;
+     ns h = lane->last_charge;
+@@ -489,3 +502,3 @@
+          * 超前预算等于一个基础片内该作业的参考核时，仍按实际执行量结算。 */
+-        if (mean >= d->slice && can_borrow(d, q->members, others, cost)) {
++        if (mean >= d->slice && can_borrow(d, q->members, others, cost - common)) {
+             v->team |= 1U << i;

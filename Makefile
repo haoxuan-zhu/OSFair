@@ -25,12 +25,21 @@ build/test: src/test.c src/job.h src/fair.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< -o $@
 
-check: build/test
+# Exercise the same rank_jobs and choose functions without a Linux BPF runtime.
+build/ballot.h: src/policy.bpf.c Makefile
+	@mkdir -p $(@D)
+	@sed -n '/^struct lab_group {/,/^};/p; /^struct ledger {/,/^};/p; /^static __always_inline ns observed(/,/^}/p; /^static __always_inline s64 entitlement(/,/^}/p; /^struct offer {/,/^SEC("struct_ops\/dispatch")/p' $< | sed '/^SEC(/d; s/__always_inline/inline/g; s/__noinline //g' > $@
+
+build/credit_test: bench/credit_test.c build/ballot.h src/job.h src/fair.h
+	$(CC) $(CFLAGS) -Isrc -Ibuild $< -o $@
+
+check: build/test build/credit_test
 	./build/test
+	./build/credit_test
 	python3 bench/report.py
 
 variants: all
 	python3 bench/variants.py
-	@set -e; for p in baseline proportional no_predict no_pref no_borrow no_serial no_retain no_local; do \
+	@set -e; for p in previous capacity floor baseline proportional no_predict no_pref no_borrow no_serial no_retain no_local; do \
 		$(CLANG) $(BPF_FLAGS) -isystem $(dir $(BTF)) -Isrc -c build/$$p/policy.bpf.c -o build/$$p/sched.bpf.o; \
 	done

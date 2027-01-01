@@ -430,26 +430,27 @@ struct offer {
 
 struct ballot {
     struct offer choices[MAX_JOB];
-    unsigned eligible, preferred, team, serial, retain;
+    unsigned eligible, preferred, team, protected_jobs, retain;
 };
 
-/* A fully entitled single worker cannot later run on two CPUs to catch up.
- * Protect the incumbent and the runnable owner of its first preferred CPU.
- * Then keep a complete team together, but only while it passes can_borrow(). */
-static __always_inline bool serial_job(const struct model *m, unsigned job)
+/* A job which already receives its entire runnable width has no
+ * additional parallelism available to recover service lost now. */
+static __always_inline bool at_capacity(const struct model *m, unsigned job)
 {
     const struct demand *d = &m->d[job % MAX_JOB];
-    return d->width == 1 && d->units == m->per_cpu;
+    return d->width && d->units == d->width * m->per_cpu;
 }
 
 static __always_inline void reserve(struct ballot *v, const struct model *m,
                                     unsigned cpu, int prev, bool complete)
 {
-    if (cpu < NJOB && NCPU >= NJOB && serial_job(m, cpu))
-        v->serial |= 1U << (cpu % MAX_JOB);
+    unsigned home = cpu % NJOB, row = cpu / NJOB;
+    unsigned width = m->d[home % MAX_JOB].width;
+    if (row < NCPU / NJOB && row < width && at_capacity(m, home))
+        v->protected_jobs |= 1U << (home % MAX_JOB);
     if (prev < 0) return;
     unsigned self = 1U << (prev % MAX_JOB);
-    if (serial_job(m, prev)) v->serial |= self;
+    if (at_capacity(m, prev)) v->protected_jobs |= self;
     if (complete) v->retain = self;
 }
 
@@ -458,11 +459,24 @@ static __always_inline void rank_jobs(struct ledger *b, struct lab_slot *lane, i
 {
     unsigned cpu = lane->rank, home = cpu % NJOB;
     struct placement place = intervals(&b->fair, cpu, NJOB, NCPU);
-    s64 pending = 0;
+    /* All demands above the max-min water level have equal shares.
+     * Remove only their common positive lead from the lending test. */
+    s64 pending = 0, smallest = 0;
+    unsigned count = 0, sample = 0;
     for (unsigned i = 0; i < MAX_JOB && i < NJOB; i++) {
         struct lab_group *q = &b->jobs[i];
-        pending += (s64)(observed(q, now) - q->mark);
+        struct demand *d = &b->fair.d[i];
+        s64 used = observed(q, now) - q->mark;
+        pending += used;
+        if (d->window) {
+            s64 raw = d->excess + used;
+            if (!count || raw < smallest) smallest = raw;
+            sample = i;
+            count++;
+        }
     }
+    s64 common = count > 1 ? smallest - entitlement(&b->fair, sample, pending) : 0;
+    if (common < 0) common = 0;
     ns h = lane->last_charge;
     if (!h || h > BASE) h = BASE;
     unsigned occupied = b->fair.total < NCPU ? b->fair.total : NCPU;
@@ -486,7 +500,7 @@ static __always_inline void rank_jobs(struct ledger *b, struct lab_slot *lane, i
         if (pref) v->preferred |= 1U << i;
         /* 同组已有线程在核时，允许临时补齐并行度。
          * 超前预算等于一个基础片内该作业的参考核时，仍按实际执行量结算。 */
-        if (mean >= d->slice && can_borrow(d, q->members, others, cost)) {
+        if (mean >= d->slice && can_borrow(d, q->members, others, cost - common)) {
             v->team |= 1U << i;
             /* 准入仍检查预计用量。组间排序时不再预扣同伴下一段尚未发生的用时。 */
             cost -= (s64)(h * others);
@@ -501,7 +515,7 @@ static __always_inline void rank_jobs(struct ledger *b, struct lab_slot *lane, i
 __noinline int choose(struct ballot *votes)
 {
     if (!votes) return -1;
-    unsigned options = votes->serial & votes->eligible;
+    unsigned options = votes->protected_jobs & votes->eligible;
     if (!options) options = votes->retain & votes->team & votes->eligible;
     if (!options) options = votes->team & votes->eligible;
     if (!options) options = votes->preferred & votes->eligible;
