@@ -1,0 +1,56 @@
+--- a/policy.bpf.c
++++ b/policy.bpf.c
+@@ -430,8 +430,28 @@
+ 
+ struct ballot {
+     struct offer choices[MAX_JOB];
+-    unsigned eligible, preferred, team;
++    unsigned eligible, preferred, team, serial, retain;
+ };
++
++/* A fully entitled single worker cannot later run on two CPUs to catch up.
++ * Protect the incumbent and the runnable owner of its first preferred CPU.
++ * Then keep a complete team together, but only while it passes can_borrow(). */
++static __always_inline bool serial_job(const struct model *m, unsigned job)
++{
++    const struct demand *d = &m->d[job % MAX_JOB];
++    return d->width == 1 && d->units == m->per_cpu;
++}
++
++static __always_inline void reserve(struct ballot *v, const struct model *m,
++                                    unsigned cpu, int prev, bool complete)
++{
++    if (cpu < NJOB && NCPU >= NJOB && serial_job(m, cpu))
++        v->serial |= 1U << (cpu % MAX_JOB);
++    if (prev < 0) return;
++    unsigned self = 1U << (prev % MAX_JOB);
++    if (serial_job(m, prev)) v->serial |= self;
++    if (complete) v->retain = self;
++}
+ 
+ static __always_inline void rank_jobs(struct ledger *b, struct lab_slot *lane, int incumbent, ns now,
+                                       struct ballot *v)
+@@ -477,11 +497,13 @@
+     }
+ }
+ 
+-/* 先尝试补齐同组并行度，再考虑首选区间。两者均无可运行线程时允许借核。 */
++/* 只在首个有可派发线程的集合内，比较同类作业的服务差。 */
+ __noinline int choose(struct ballot *votes)
+ {
+     if (!votes) return -1;
+-    unsigned options = votes->team & votes->eligible;
++    unsigned options = votes->serial & votes->eligible;
++    if (!options) options = votes->retain & votes->team & votes->eligible;
++    if (!options) options = votes->team & votes->eligible;
+     if (!options) options = votes->preferred & votes->eligible;
+     if (!options) options = votes->eligible;
+     s64 low = 0;
+@@ -532,6 +554,7 @@
+     }
+     if (incumbent >= 0) s->last_charge = delta;
+     s->since = now;
++    reserve(&votes, &b->fair, s->rank, incumbent, width == busy);
+     rank_jobs(b, s, incumbent, now, &votes);
+     ns next = incumbent >= 0 ? b->fair.d[(unsigned)incumbent % MAX_JOB].slice : BASE;
+     bpf_spin_unlock(&b->lock);
