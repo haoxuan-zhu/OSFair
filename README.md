@@ -73,7 +73,7 @@ $K$ 表示当前能实际分出的核数， $q_i$ 表示作业 $i$ 的参考核�
 
 $$
 p_i=\begin{cases}
-q_i/K,&K>0,\\
+q_i/K,&K\gt 0,\\
 0,&K=0.
 \end{cases}
 $$
@@ -85,12 +85,12 @@ $$
 启动器通过 [sched_getattr](src/measure.c#L67-L99) 读取当前任务的 `sched_runtime`，将其作为基础时间片 $T$。本次实验读到的值为 2.8 ms。普通时间片 $t_i$ 决定单次运行预算，借核额度 $W_i$ 决定作业获得补齐优先权时允许的预计超前量。
 
 $$
-t_i=T\min\left(\frac12,\frac{q_i}{r_i}\right)\quad(r_i>0).
+t_i=T\min\left(\frac12,\frac{q_i}{r_i}\right)\quad(r_i\gt 0).
 $$
 
 $$
 W_i=\begin{cases}
-q_iT,& q_i<r_i\le m,\\
+q_iT,& q_i\lt r_i\le m,\\
 0,& \text{其他情况}.
 \end{cases}
 $$
@@ -110,7 +110,7 @@ C 的五个线程在四核上只能分批执行，因此通过普通调度获得
 设分配循环结束时尚有 $a$ 个核、 $s$ 个作业参与均分。若循环已逐一分配完所有作业，代码将 $s$ 设为 1、 $a$ 设为 $m$。每核拆成 $s$ 份，令
 
 $$
-u_i=\min(sr_i,a),\qquad U=sK,\qquad q_i=u_i/s,\qquad p_i=u_i/U\quad(U>0).
+u_i=\min(sr_i,a),\qquad U=sK,\qquad q_i=u_i/s,\qquad p_i=u_i/U\quad(U\gt 0).
 $$
 
 时间均以纳秒存储。若 $sr_i\gt 2u_i$，普通时间片取 $\max(1,\lfloor Tu_i/(sr_i)\rfloor)$，否则取 $\lfloor T/2\rfloor$。零需求的组沿用后一分支，实际没有可派发线程。额度只在 $sr_i\gt u_i$ 且 $r_i\le m$ 时取 $\lfloor Tu_i/s\rfloor$，否则为零。
@@ -119,7 +119,7 @@ $$
 
 $$
 I_i(z)=\begin{cases}
-\operatorname{sgn}(z)\left\lfloor\dfrac{|z|u_i}{U}\right\rfloor,&U>0,\\
+\mathrm{sgn}(z)\left\lfloor\dfrac{|z|u_i}{U}\right\rfloor,&U\gt 0,\\
 0,&U=0.
 \end{cases}
 $$
@@ -201,7 +201,7 @@ $$
 $$
 R_i=b_i-\mathbf{1}[g=i],\qquad
 h=\begin{cases}
-d_k,&0<d_k\le T,\\
+d_k,&0\lt d_k\le T,\\
 T,&\text{其他情况}.
 \end{cases}
 $$
@@ -256,8 +256,8 @@ $$
 用 $\mathbf{1}[P]$ 表示条件为真时取 1，否则取 0。对于一个共享位置，扣掉排在它之前的整核位置，得到共享序号 $x$。作业 $i$ 的剩余区间左端为 $L_i$，右端为 $U_i$。
 
 $$
-x=k-\sum_{j=0}^{n-1}\min(f_j,\ell+\mathbf{1}[j<a]),\qquad
-L_i=\sum_{j<i}(q_j-f_j),\qquad U_i=L_i+q_i-f_i.
+x=k-\sum_{j=0}^{n-1}\min(f_j,\ell+\mathbf{1}[j\lt a]),\qquad
+L_i=\sum_{j\lt i}(q_j-f_j),\qquad U_i=L_i+q_i-f_i.
 $$
 
 $$
@@ -268,7 +268,7 @@ $$
 
 $$
 \mu_i=\begin{cases}
-\lfloor\mathrm{raw}_i/\mathrm{runs}_i\rfloor,&\mathrm{runs}_i>0,\\
+\lfloor\mathrm{raw}_i/\mathrm{runs}_i\rfloor,&\mathrm{runs}_i\gt 0,\\
 T,&\mathrm{runs}_i=0.
 \end{cases}
 $$
@@ -284,7 +284,7 @@ $$
 $$
 C_i=\min(r_i,m)-q_i,\qquad
 \tau_i^{\min}=\begin{cases}
-L/C_i,&C_i>0,\\
+L/C_i,&C_i\gt 0,\\
 +\infty,&C_i=0.
 \end{cases}
 $$
@@ -302,10 +302,10 @@ $$
 若多个可借核作业都已超前，直接按绝对超前量检查额度可能使它们同时失去补齐资格。调度器在具有正额度的作业集合 $F$ 内提取共同超前量 $c$，仅在准入时将其从预测差额中扣除。
 
 $$
-F=\lbrace i:W_i>0\rbrace,\qquad
+F=\lbrace i:W_i\gt 0\rbrace,\qquad
 c=\begin{cases}
 \max(0,\min_{j\in F} B_j),&|F|\ge 2,\\
-0,&|F|<2.
+0,&|F|\lt 2.
 \end{cases}
 $$
 
@@ -399,7 +399,7 @@ $$
 $$
 \gamma_i=\begin{cases}
 \sigma_i b_i(1+r_i),&
-g=i,\quad b_i<r_i<2b_i,\quad u<\sigma_i b_i,\\
+g=i,\quad b_i\lt r_i\lt 2b_i,\quad u\lt \sigma_i b_i,\\
 0,&\text{其他情况}.
 \end{cases}
 $$
@@ -431,7 +431,7 @@ $$
 \mathrm{paid}_i&\leftarrow\mathrm{paid}_i+\Delta,\\
 v_a&\leftarrow v_a+z,\\
 H_i&\leftarrow\max(H_i,v_a),\\
-G_i&\leftarrow G_i+\lfloor z/r_i\rfloor \quad (r_i>0).
+G_i&\leftarrow G_i+\lfloor z/r_i\rfloor \quad (r_i\gt 0).
 \end{aligned}
 $$
 
@@ -586,7 +586,7 @@ $$
 跨核迁移次数取各作业 perf 迁移计数之和。上下文切换次数取所有作业自愿和非自愿切换次数之和。若第 $k$ 轮试验值为 $x_k$、参照值为 $y_k\gt 0$，则同轮配对变化为
 
 $$
-\Delta_{\mathrm{paired}}=\operatorname{median}_k\left[100\left(\frac{x_k}{y_k}-1\right)\right].
+\Delta_{\mathrm{paired}}=\mathrm{median}_k\left[100\left(\frac{x_k}{y_k}-1\right)\right].
 $$
 
 周转和延迟取负表示改善，吞吐取正表示改善。表内的绝对数按策略分别取中位数，配对变化按同轮比值取中位数。计量代码见 [measure.c](src/measure.c#L211-L272)，复算见 [report.py](bench/report.py)。
